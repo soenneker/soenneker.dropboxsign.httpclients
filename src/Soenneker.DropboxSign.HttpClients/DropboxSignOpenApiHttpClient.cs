@@ -17,7 +17,7 @@ public sealed class DropboxSignOpenApiHttpClient : IDropboxSignOpenApiHttpClient
 {
     private readonly IHttpClientCache _httpClientCache;
     private readonly IConfiguration _config;
-    private readonly string _cacheKey = CreateCacheKey();
+    private string? _cacheKey;
 
     private static readonly Uri _prodBaseAddress = new("https://api.hellosign.com/v3");
 
@@ -29,7 +29,7 @@ public sealed class DropboxSignOpenApiHttpClient : IDropboxSignOpenApiHttpClient
 
     public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default)
     {
-        return _httpClientCache.Get(_cacheKey, _config, static config =>
+        return _httpClientCache.Get(Volatile.Read(ref _cacheKey) ?? InitializeCacheKey(), _config, static config =>
         {
             string? baseUrl = config["DropboxSign:ClientBaseUrl"];
             var apiKey = config.GetStringStrict("DropboxSign:ApiKey");
@@ -72,20 +72,22 @@ public sealed class DropboxSignOpenApiHttpClient : IDropboxSignOpenApiHttpClient
         });
     }
 
-    private static string CreateCacheKey()
+    private string InitializeCacheKey()
     {
         Span<byte> bytes = stackalloc byte[16];
         Guid.NewGuid().TryWriteBytes(bytes);
-        return System.Buffers.Text.Base64Url.EncodeToString(bytes);
+        string key = System.Buffers.Text.Base64Url.EncodeToString(bytes);
+        return Interlocked.CompareExchange(ref _cacheKey, key, null) ?? key;
     }
 
     public void Dispose()
     {
-        _httpClientCache.RemoveSync(_cacheKey);
+        if (Volatile.Read(ref _cacheKey) is { } key)
+            _httpClientCache.RemoveSync(key);
     }
 
     public ValueTask DisposeAsync()
     {
-        return _httpClientCache.Remove(_cacheKey);
+        return Volatile.Read(ref _cacheKey) is { } key ? _httpClientCache.Remove(key) : default;
     }
 }
